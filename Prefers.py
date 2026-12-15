@@ -20,7 +20,6 @@ class Prefer:
 
     def delete(self):
         if self.student:
-            # noinspection PyUnresolvedReferences
             self.student.prefers.remove(self)
 
 
@@ -51,7 +50,6 @@ class DoNotSeatWithPrefer(Prefer):
 
     def other_check(self):
         if not self.other_student:
-            # noinspection PyUnresolvedReferences
             self.other_student = self.student.window.get_student(self.other_student_id)
 
 
@@ -117,15 +115,12 @@ class PrefersList(list):
         return self.__repr__()
 
     def __contains__(self, item):
-        # 1. если ищем сам объект предпочтения
         if super().__contains__(item):
             return True
 
-        # 2. если item — это строка
         if isinstance(item, str):
             return any(prefer.text == item for prefer in self)
 
-        # 3. если item — это класс
         if isinstance(item, type):
             return any(isinstance(prefer, item) for prefer in self)
 
