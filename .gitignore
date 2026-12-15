@@ -6,3 +6,4 @@ gen
 /build/
 /main.spec
 /latest-build/
+__pycache__/

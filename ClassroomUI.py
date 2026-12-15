@@ -4,6 +4,7 @@ from PyQt5.QtPrintSupport import QPrintDialog, QPrinter
 from PyQt5.QtWidgets import (
     QApplication,
     QDialog,
+    QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -11,38 +12,36 @@ from PyQt5.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QTabBar,
     QTabWidget,
+    QUndoCommand,
+    QUndoGroup,
+    QUndoStack,
     QVBoxLayout,
     QWidget,
 )
-from PyQt5.QtCore import Qt, QMimeData
-from PyQt5.QtGui import QDrag, QPageLayout, QTextDocument
+from PyQt5.QtCore import Qt, QMimeData, QSaveFile, QIODevice, QFileInfo
+from PyQt5.QtGui import QDrag, QKeySequence, QPageLayout, QPdfWriter, QTextDocument
 
-from utils import *
-from styles import (
-    back_button,
-    classroom_content,
-    classroom_scroll,
-    classroom_window,
-    desk as style_desk,
-    desk_title,
-    scroll_bar,
-    smooth_scroll,
-    student_slot,
-)
+from utils import get_pos
+from window_icons import window_icon
+from styles import smooth_scroll
 
 
 class Classroom(QWidget):
     def __init__(self, classrooms, window, rows, lines):
         super().__init__()
-        classroom_window(self)
+        self.theme = window.theme
+        self.theme.classroom_window(self)
         self.w = window
         self.rows = rows
         self.lines = lines
         self.custom_tab_number = 0
+        self.history = QUndoGroup(self)
         self.tabs = QTabWidget()
         self.tabs.setTabsClosable(True)
         self.tabs.tabCloseRequested.connect(self.close_tab)
+        self.tabs.currentChanged.connect(self._activate_history)
 
         if self._is_variants_list(classrooms):
             variants = classrooms
@@ -67,26 +66,79 @@ class Classroom(QWidget):
 
     def init_ui(self, variants):
         self.setWindowTitle("Рассадка учеников")
+        self.setWindowIcon(window_icon("seating"))
         self.setGeometry(*get_pos(1000, 900, 0, -25))
 
         layout = QVBoxLayout(self)
-        back = QPushButton("<-- Назад")
-        back.setFixedSize(70, 24)
-        back_button(back)
-        back.clicked.connect(self.back)
-        print_button = QPushButton("Печать…")
-        back_button(print_button)
-        print_button.clicked.connect(self.print_current_seating)
         toolbar = QHBoxLayout()
+        back = QPushButton("← Назад")
+        self.theme.back_button(back)
+        back.clicked.connect(self.close)
         toolbar.addWidget(back)
         toolbar.addStretch()
+        for action, shortcut, label in (
+            (self.history.createUndoAction(self), QKeySequence.Undo, "Отменить"),
+            (self.history.createRedoAction(self), QKeySequence.Redo, "Повторить"),
+        ):
+            action.setShortcuts(shortcut)
+            self.addAction(action)
+            button = QPushButton(label)
+            self.theme.back_button(button)
+            button.setEnabled(action.isEnabled())
+            button.setToolTip(f"{label} перестановку ({action.shortcut().toString()})")
+            action.changed.connect(lambda a=action, b=button: b.setEnabled(a.isEnabled()))
+            button.clicked.connect(action.trigger)
+            toolbar.addWidget(button)
+
+        pdf_button = QPushButton("Сохранить PDF…")
+        self.theme.back_button(pdf_button)
+        pdf_button.clicked.connect(self.export_pdf)
+        toolbar.addWidget(pdf_button)
+        print_button = QPushButton("Печать…")
+        print_button.setShortcut(QKeySequence.Print)
+        self.theme.back_button(print_button)
+        print_button.clicked.connect(self.print_current_seating)
         toolbar.addWidget(print_button)
         layout.addLayout(toolbar)
         layout.addWidget(self.tabs)
 
         for index, classroom in enumerate(variants):
             tab = SeatingTab(self, classroom, self.rows, self.lines)
-            self.tabs.addTab(tab, f"Вариант {index + 1}")
+            position = self.tabs.addTab(tab, f"Вариант {index + 1}")
+            for side in (QTabBar.LeftSide, QTabBar.RightSide):
+                self.tabs.tabBar().setTabButton(position, side, None)
+
+    def _activate_history(self, index):
+        tab = self.tabs.widget(index)
+        self.history.setActiveStack(tab.undo_stack if tab else None)
+
+    def export_pdf(self):
+        title = self.tabs.tabText(self.tabs.currentIndex())
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Сохранить рассадку", f"Рассадка — {title}.pdf", "PDF (*.pdf)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".pdf"):
+            path += ".pdf"
+            if QFileInfo.exists(path) and QMessageBox.question(
+                self, "Сохранить PDF", f"Заменить файл {path}?", QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            ) != QMessageBox.Yes:
+                return
+
+        output = QSaveFile(path)
+        if output.open(QIODevice.WriteOnly):
+            writer = QPdfWriter(output)
+            writer.setTitle(f"Рассадка учеников — {title}")
+            if self.rows > 4:
+                writer.setPageOrientation(QPageLayout.Landscape)
+            document = self.tabs.currentWidget().print_document(title)
+            document.print_(writer)
+            del writer
+            if output.size() > 0 and output.commit():
+                return
+        QMessageBox.warning(self, "Ошибка экспорта PDF", output.errorString())
 
     def print_current_seating(self):
         tab = self.tabs.currentWidget()
@@ -100,6 +152,7 @@ class Classroom(QWidget):
         printer.setDocName(f"Рассадка учеников — {title}")
         dialog = QPrintDialog(printer, self)
         dialog.setWindowTitle("Печать рассадки")
+        dialog.setWindowIcon(window_icon("print"))
         if dialog.exec_() != QDialog.Accepted:
             return
 
@@ -135,9 +188,32 @@ class Classroom(QWidget):
         self.tabs.removeTab(index)
         tab.deleteLater()
 
-    def back(self):
+    def closeEvent(self, event):
         self.w.show()
-        self.close()
+        super().closeEvent(event)
+
+
+class SwapCommand(QUndoCommand):
+    def __init__(self, tab, first, second):
+        super().__init__()
+        self.tab = tab
+        self.first = first
+        self.second = second
+
+    def redo(self):
+        first_row, first_line, first_slot = self.first
+        second_row, second_line, second_slot = self.second
+        board = self.tab.classroom
+        if first_slot is None:
+            first, second = board[first_row], board[second_row]
+            first[first_line], second[second_line] = second[second_line], first[first_line]
+        else:
+            first, second = board[first_row][first_line], board[second_row][second_line]
+            first[first_slot], second[second_slot] = second[second_slot], first[first_slot]
+        self.tab.arrange_students()
+
+    def undo(self):
+        self.redo()
 
 
 class SeatingTab(QWidget):
@@ -148,52 +224,62 @@ class SeatingTab(QWidget):
         self.rows = rows
         self.lines = lines
         self.is_custom = is_custom
+        self.undo_stack = QUndoStack(self)
+        self.undo_stack.setUndoLimit(100)
+        owner.history.addStack(self.undo_stack)
         self.desks = []
         self.init_ui()
 
     def print_document(self, title):
-        header = "".join(
-            f'<th width="{100 / self.rows:.3f}%">Ряд {row + 1}</th>'
-            for row in range(self.rows)
-        )
-        table_rows = []
-        for line in range(self.lines):
-            cells = []
-            for row in range(self.rows):
-                names = [
-                    "—" if student == "-" else escape(str(student))
-                    for _, student in self.classroom[row][line]
-                ]
-                cells.append(
-                    f'<td align="center"><b>Парта {line + 1}</b><br>'
-                    f'{names[0]}<br>{names[1]}</td>'
-                )
-            table_rows.append("<tr>" + "".join(cells) + "</tr>")
+        pages = []
+        for start in range(0, self.rows, 6):
+            columns = range(start, min(start + 6, self.rows))
+            header = "".join(
+                f'<th width="{100 / len(columns):.3f}%">Ряд {row + 1}</th>'
+                for row in columns
+            )
+            table_rows = []
+            for line in range(self.lines):
+                cells = []
+                for row in columns:
+                    names = [
+                        "—" if student == "-" else escape(str(student))
+                        for _, student in self.classroom[row][line]
+                    ]
+                    cells.append(
+                        f'<td align="center"><b>Парта {line + 1}</b><br>'
+                        f'{names[0]}<br>{names[1]}</td>'
+                    )
+                table_rows.append("<tr>" + "".join(cells) + "</tr>")
+
+            page_break = ' style="page-break-before:always"' if start else ""
+            pages.append(
+                f'<h1 align="center"{page_break}>Рассадка учеников</h1>'
+                f'<p align="center">{escape(title)}</p>'
+                '<p align="center"><b>Доска</b></p>'
+                '<table width="100%" border="1" cellspacing="0" cellpadding="5">'
+                f'<thead><tr>{header}</tr></thead><tbody>{"".join(table_rows)}</tbody>'
+                '</table>'
+            )
 
         document = QTextDocument()
-        document.setHtml(
-            '<h1 align="center">Рассадка учеников</h1>'
-            f'<p align="center">{escape(title)}</p>'
-            '<p align="center"><b>Доска</b></p>'
-            '<table width="100%" border="1" cellspacing="0" cellpadding="6">'
-            f'<thead><tr>{header}</tr></thead><tbody>{"".join(table_rows)}</tbody>'
-            '</table>'
-        )
+        document.setHtml("".join(pages))
         return document
 
     def init_ui(self):
         scroll = QScrollArea()
-        classroom_scroll(scroll)
-        scroll_bar(scroll.verticalScrollBar())
-        scroll_bar(scroll.horizontalScrollBar())
+        self.owner.theme.classroom_scroll(scroll)
+        self.owner.theme.scroll_bar(scroll.verticalScrollBar())
+        self.owner.theme.scroll_bar(scroll.horizontalScrollBar())
         smooth_scroll(scroll)
         scroll.setAlignment(Qt.AlignCenter)
 
         content = QWidget()
-        classroom_content(content)
+        self.owner.theme.classroom_content(content)
         grid = QGridLayout(content)
-        grid.setHorizontalSpacing(100)
-        grid.setVerticalSpacing(15)
+        grid.setContentsMargins(6, 6, 6, 6)
+        grid.setHorizontalSpacing(18)
+        grid.setVerticalSpacing(10)
 
         for col in range(self.rows):
             for row in range(self.lines):
@@ -203,57 +289,67 @@ class SeatingTab(QWidget):
         scroll.setWidget(content)
 
         layout = QVBoxLayout(self)
+        self.conflicts = QLabel()
+        self.conflicts.setStyleSheet("color: #9a3412; padding: 4px;")
+        layout.addWidget(self.conflicts)
         layout.addWidget(scroll)
         self.arrange_students()
 
     def find_child_desk(self, row, col):
-        for desk in self.desks:
-            if desk.row == row and desk.col == col:
-                return desk
+        if 0 <= row < self.lines and 0 <= col < self.rows:
+            return self.desks[col * self.lines + row]
         return None
 
     def arrange_students(self):
+        conflicts = 0
         for desk in self.desks:
-            desk.slot1.setText("")
-            desk.slot2.setText("")
-
-        for row in range(self.rows):
-            for line in range(self.lines):
-                desk = self.find_child_desk(line, row)
-                desk.slot1.setText(str(self.classroom[row][line][0][1]))
-                desk.slot2.setText(str(self.classroom[row][line][1][1]))
+            first, second = (slot[1] for slot in self.classroom[desk.col][desk.row])
+            desk.slot1.setText(str(first))
+            desk.slot2.setText(str(second))
+            conflict = (
+                first != "-" and second != "-"
+                and (second.id in first.prefers.excluded_ids() or first.id in second.prefers.excluded_ids())
+            )
+            if conflict:
+                conflicts += 1
+            if desk.property("conflict") != conflict:
+                desk.setProperty("conflict", conflict)
+                desk.style().unpolish(desk)
+                desk.style().polish(desk)
+                desk.setToolTip("Этих учеников нельзя сажать вместе" if conflict else "")
+        self.conflicts.setText(f"Парты с нарушением запрета на соседство: {conflicts}. Пересадите учеников.")
+        self.conflicts.setVisible(conflicts > 0)
 
     def swap_desks(self, source_desk, target_desk):
-        if source_desk is target_desk:
+        if source_desk is None or source_desk is target_desk:
             return
-
-        custom = self.owner.tab_for_edit(self)
-        source = custom.find_child_desk(source_desk.row, source_desk.col)
-        target = custom.find_child_desk(target_desk.row, target_desk.col)
-        first = custom.classroom[source.col][source.row]
-        second = custom.classroom[target.col][target.row]
-        custom.classroom[source.col][source.row] = second
-        custom.classroom[target.col][target.row] = first
-        custom.arrange_students()
+        first = self.classroom[source_desk.col][source_desk.row]
+        second = self.classroom[target_desk.col][target_desk.row]
+        if all(slot[1] == "-" for slot in first + second):
+            return
+        self._swap(source_desk, None, target_desk, None)
 
     def swap_slots(self, source_desk, source_slot, target_desk, target_slot):
+        if source_desk is None or source_slot not in (0, 1) or target_slot not in (0, 1):
+            return
         if source_desk is target_desk and source_slot == target_slot:
             return
+        if self.classroom[source_desk.col][source_desk.row][source_slot][1] == "-":
+            return
+        self._swap(source_desk, source_slot, target_desk, target_slot)
 
+    def _swap(self, source, source_slot, target, target_slot):
         custom = self.owner.tab_for_edit(self)
-        source = custom.find_child_desk(source_desk.row, source_desk.col)
-        target = custom.find_child_desk(target_desk.row, target_desk.col)
-        first = custom.classroom[source.col][source.row][source_slot]
-        second = custom.classroom[target.col][target.row][target_slot]
-        custom.classroom[source.col][source.row][source_slot] = second
-        custom.classroom[target.col][target.row][target_slot] = first
-        custom.arrange_students()
+        first = (source.col, source.row, source_slot)
+        second = (target.col, target.row, target_slot)
+        custom.undo_stack.push(SwapCommand(custom, first, second))
 
 
 class Desk(QFrame):
     def __init__(self, row, col, classroom):
         super().__init__()
-        style_desk(self)
+        self.theme = classroom.owner.theme
+        self.theme.desk(self)
         self.slot1 = None
         self.slot2 = None
         self.row = row
@@ -265,16 +361,15 @@ class Desk(QFrame):
     def setup_ui(self):
         self.setFrameStyle(QFrame.Box | QFrame.Raised)
         self.setLineWidth(2)
-        self.setStyleSheet("background-color: #f0f0f0;")
-        style_desk(self)
 
         layout = QVBoxLayout()
         layout.setSpacing(5)
-        layout.setContentsMargins(50, 5, 50, 5)
+        layout.setContentsMargins(12, 5, 12, 5)
 
-        title = QLabel(f"Ряд {self.col + 1}\nПарта {self.row + 1}")
+        separator = "   ·   " if self.classroom.owner.w.strict else "\n"
+        title = QLabel(f"Ряд {self.col + 1}{separator}Парта {self.row + 1}")
         title.setAlignment(Qt.AlignCenter)
-        desk_title(title)
+        self.theme.desk_title(title)
 
         self.slot1 = StudentLabel(rparent=self)
         self.slot1.slot_index = 0
@@ -294,9 +389,10 @@ class Desk(QFrame):
             mime.setData("desk_pos", f"{self.row},{self.col}".encode())
             drag.setMimeData(mime)
             drag.exec_(Qt.MoveAction)
+            drag.deleteLater()
 
     def dragEnterEvent(self, event):
-        if event.mimeData().hasText() and event.mimeData().text() == "Desk":
+        if isinstance(event.source(), Desk) and event.source().classroom is self.classroom:
             event.acceptProposedAction()
             QApplication.setOverrideCursor(Qt.OpenHandCursor)
 
@@ -322,13 +418,14 @@ class StudentLabel(QLabel):
     def __init__(self, rparent: Desk, text=""):
         super().__init__(text, rparent)
         self.rparent = rparent
+        self.setTextFormat(Qt.PlainText)
         self.setAlignment(Qt.AlignCenter)
-        student_slot(self)
-        self.setMinimumSize(80, 30)
+        rparent.theme.student_slot(self)
+        self.setMinimumSize(80, 28)
         self.setAcceptDrops(True)
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton and self.text():
+        if event.button() == Qt.LeftButton and self.text() not in ("", "-"):
             drag = QDrag(self)
             mime = QMimeData()
             mime.setText(self.text())
@@ -339,9 +436,13 @@ class StudentLabel(QLabel):
             mime.setData("slot_idx", str(self.slot_index).encode())
             drag.setMimeData(mime)
             drag.exec_(Qt.MoveAction)
+            drag.deleteLater()
 
     def dragEnterEvent(self, event):
-        if event.mimeData().hasText():
+        source = event.source()
+        if isinstance(source, StudentLabel):
+            source = source.rparent
+        if isinstance(source, Desk) and source.classroom is self.rparent.classroom:
             event.acceptProposedAction()
             QApplication.setOverrideCursor(Qt.OpenHandCursor)
 
@@ -356,7 +457,7 @@ class StudentLabel(QLabel):
                     int, mime.data("desk_pos").data().decode().split(",")
                 )
                 source = self.rparent.classroom.find_child_desk(row, col)
-                if mime.text() == "Desk":
+                if not mime.hasFormat("slot_idx"):
                     self.rparent.classroom.swap_desks(source, self.rparent)
                 else:
                     source_slot = int(mime.data("slot_idx").data().decode())

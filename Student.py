@@ -8,8 +8,6 @@ def neighboring_desks(rows, lines, row, line):
                 yield near_row, near_line
 
 
-
-
 class Student:
     def __init__(self, _window, name, sex, _id=None, friends=None, prefers=None):
         if _id is None:
@@ -20,41 +18,57 @@ class Student:
             friends = []
 
         self.name = name
-        self.id = _id
+        self.id = int(_id)
         self.sex = sex
-        self._friends = friends
-        self.prefers = prefers
+        if not isinstance(friends, list):
+            raise ValueError("Неверный список друзей")
+        self._friends = list(dict.fromkeys(int(friend) for friend in friends))
         self.window = _window
 
-        if prefers is None:
-            self.prefers = PrefersList(self)
-        else:
-            self.prefers = PrefersList(self, from_json=prefers)
+        self.prefers = PrefersList(self, from_json=prefers)
 
     @property
     def friends(self):
-        output = []
-        for stud_id in self._friends:
-            output.append(self.window.get_student(stud_id))
-
-        return output
+        return [self.window.get_student(friend_id) for friend_id in self._friends]
 
     @friends.setter
-    def friends(self, fset):
-        output = []
-        for student in fset:
-            output.append(student.id)
-
-        self._friends = output
+    def friends(self, friends):
+        self._friends = list(dict.fromkeys(friend.id for friend in friends if friend is not self))
 
     def add_to_friends(self, friend):
-        self._friends.append(friend.id)
+        if friend is not self and not self.is_friend(friend):
+            self._friends.append(friend.id)
 
     def del_from_friends(self, friend):
-        self._friends.remove(friend.id)
+        if self.is_friend(friend):
+            self._friends.remove(friend.id)
 
     def is_friend(self, student):
-        return student.id in self._friends or str(student.id) in self._friends
+        return student.id in self._friends
+
+    def forget_student(self, student):
+        self.del_from_friends(student)
+        self.prefers[:] = [
+            prefer for prefer in self.prefers
+            if not isinstance(prefer, DoNotSeatWithPrefer) or prefer.other_student_id != student.id
+        ]
+
+    @staticmethod
+    def restore_relationships(students):
+        by_id = {student.id: student for student in students}
+        if len(by_id) != len(students):
+            raise ValueError("В файле есть ученики с одинаковым идентификатором")
+        for student in students:
+            student.friends = [by_id[key] for key in student._friends if key in by_id]
+            for friend_id in student._friends:
+                by_id[friend_id].add_to_friends(student)
+            excluded = student.prefers.excluded_ids()
+            for other_id in excluded:
+                other = by_id.get(other_id)
+                if other is None or other is student:
+                    student.prefers.remove(DoNotSeatWithPrefer, other_id)
+                elif student.id not in other.prefers.excluded_ids():
+                    other.prefers.append(DoNotSeatWithPrefer, student.id)
 
     def __str__(self):
         return self.name

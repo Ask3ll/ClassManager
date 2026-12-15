@@ -1,17 +1,27 @@
-import ctypes
+from PyQt5.QtWidgets import QApplication
 
 
 def get_pos(x_size, y_size, x_offset=0, y_offset=0):
-    w, h = ctypes.windll.user32.GetSystemMetrics(0), ctypes.windll.user32.GetSystemMetrics(1)
+    screen = QApplication.primaryScreen().availableGeometry()
+    width = min(x_size, max(1, screen.width() - 32))
+    height = min(y_size, max(1, screen.height() - 72))
+    left = screen.left() + (screen.width() - width) // 2 + x_offset
+    top = screen.top() + (screen.height() - height) // 2 + y_offset
+    return left, max(screen.top() + 32, top), width, height
 
-    return ((w - x_size) // 2) + x_offset, ((h - y_size) // 2) + y_offset, x_size, y_size
 
-
-rus = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя"
+def validated_name(text, students, current=None):
+    name = " ".join(text.split())
+    if not name or not all(part.isalpha() for word in name.split() for part in word.split("-")):
+        raise ValueError("Введите имя и фамилию. Можно использовать буквы, пробелы и дефис.")
+    if any(other is not current and other.name.casefold() == name.casefold() for other in students):
+        raise ValueError("Ученик с таким именем уже есть в списке.")
+    return name
 
 
 def get_surname(std):
-    return std.name.split(" ")[0]
+    return std.name.casefold().replace("ё", "е")
+
 
 DEMO_CLASS_JSONL = r"""{"name":"Волкова Алиса","sex":"Девочка","_id":0,"friends":[4],"prefers":"[\"VisionPrefer\",\"SeatNextToFemalePrefer\"]"}
 {"name":"Громов Артём","sex":"Мальчик","_id":1,"friends":[5],"prefers":"[\"SeatInBackPrefer\",[\"DoNotSeatWithPrefer\",9]]"}

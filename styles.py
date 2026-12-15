@@ -1,13 +1,14 @@
 from PyQt5.QtCore import QObject, QEvent, QPropertyAnimation, QEasingCurve
-from PyQt5.QtWidgets import QAbstractItemView, QListView
+from PyQt5.QtWidgets import QAbstractItemView
 
 
 class SmoothScroolFilter(QObject):
     def __init__(self, scroll_widget, duration=110):
         super().__init__(scroll_widget)
         self.scroll_widget = scroll_widget
-        self.duration = duration
-        self.animation = None
+        self.animation = QPropertyAnimation(scroll_widget.verticalScrollBar(), b'value', self)
+        self.animation.setDuration(duration)
+        self.animation.setEasingCurve(QEasingCurve.OutCubic)
 
     def eventFilter(self, watched, event):
         if event.type() != QEvent.Wheel:
@@ -20,111 +21,116 @@ class SmoothScroolFilter(QObject):
 
         step = max(-60, min(60, int(delta * 0.35)))
         base_value = bar.value()
-        if self.animation is not None and self.animation.state() == QPropertyAnimation.Running:
+        if self.animation.state() == QPropertyAnimation.Running:
             base_value = self.animation.endValue()
             self.animation.stop()
         target = max(bar.minimum(), min(bar.maximum(), int(base_value) - step))
 
-        self.animation = QPropertyAnimation(bar, b"value", self)
-        self.animation.setDuration(self.duration)
         self.animation.setStartValue(bar.value())
         self.animation.setEndValue(target)
-        self.animation.setEasingCurve(QEasingCurve.OutCubic)
         self.animation.start()
         event.accept()
         return True
-
-
-class SmoothListView(QListView):
-    def __init__(self, parent=None, duration=110):
-        super().__init__(parent)
-        self._smooth_duration = duration
-        self._smooth_animation = None
-        self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-
-    def wheelEvent(self, event):
-        delta = event.angleDelta().y() or event.pixelDelta().y()
-        if not delta:
-            return super().wheelEvent(event)
-
-        bar = self.verticalScrollBar()
-        step = max(-60, min(60, int(delta * 0.35)))
-        base_value = bar.value()
-        if (self._smooth_animation is not None
-                and self._smooth_animation.state() == QPropertyAnimation.Running):
-            base_value = self._smooth_animation.endValue()
-            self._smooth_animation.stop()
-
-        target = max(bar.minimum(), min(bar.maximum(), int(base_value) - step))
-        if target != bar.value():
-            self._smooth_animation = QPropertyAnimation(bar, b"value", self)
-            self._smooth_animation.setDuration(self._smooth_duration)
-            self._smooth_animation.setStartValue(bar.value())
-            self._smooth_animation.setEndValue(target)
-            self._smooth_animation.setEasingCurve(QEasingCurve.OutCubic)
-            self._smooth_animation.start()
-
-        event.accept()
 
 
 def _set(widget, stylesheet):
     widget.setStyleSheet(stylesheet)
 
 
+_BASE = """
+    QWidget { font-family: "Segoe UI"; font-size: 14px; color: #202c38; }
+    QMainWindow, QDialog { background: #f5f6f8; }
+    QToolTip { color: #202c38; background: white; border: 1px solid #aeb9c4; padding: 4px; }
+"""
+
+
 def main_window(widget):
-    _set(widget, "QMainWindow { background: #f7f8fa; }")
-
-
-def central_widget(widget):
-    _set(widget, "QWidget { background: #f7f8fa; }")
+    _set(widget, _BASE + """
+        QLabel#rosterTitle { font-size: 22px; font-weight: bold; color: #1d3349; }
+    """)
 
 
 def name_input(widget):
     _set(widget, """
-        QLineEdit { border: 1px solid #b8bec8; border-radius: 4px; padding: 6px; background: white; }
-        QLineEdit:focus { border: 1px solid #4b8dcc; }
+        QLineEdit { border: 1px solid #b5c0ca; border-radius: 2px; padding: 6px 10px;
+                    min-height: 20px; background: white; }
+        QLineEdit:focus { border-color: #315776; }
     """)
 
 
-def action_button(widget):
-    _set(widget, """
-        QPushButton { background: transparent; color: #111111; border: 1px solid #111111; border-radius: 4px; padding: 7px 12px; }
-        QPushButton:hover { background: #eeeeee; }
-        QPushButton:pressed { background: #d8d8d8; }
-        QPushButton:disabled { border-color: #aaaaaa; color: #aaaaaa; }
+def action_button(widget, primary=False):
+    style = """
+        QPushButton { background: white; color: #23384d; border: 1px solid #aebbc7;
+                      border-radius: 2px; padding: 6px 14px; min-height: 20px; }
+        QPushButton:hover, QPushButton:focus { background: #edf2f6; border-color: #58738b; }
+        QPushButton:pressed { background: #dce5ed; }
+    """
+    if primary:
+        style += """
+            QPushButton { color: white; background: #213f5b; border-color: #213f5b; padding: 7px 16px; }
+            QPushButton:hover, QPushButton:focus { background: #315774; border-color: #193550; }
+            QPushButton:pressed { background: #172f46; }
+        """
+    _set(widget, style + """
+        QPushButton:disabled { background: #edf0f3; color: #76828e; border-color: #d2d8de; }
     """)
 
 
 def counter_label(widget):
-    _set(widget, "QLabel { color: #4d5560; font-weight: bold; padding: 4px; }")
+    _set(widget, "QLabel { color: #556370; padding: 4px 0 0 4px; }")
+
+
+def size_counter(widget):
+    _set(widget, """
+        QSpinBox, QPushButton { color: #243648; border: 1px solid #aebbc7; background: white; padding: 0; }
+        QSpinBox { font-size: 16px; }
+        QSpinBox:focus { border-color: #274c6c; }
+        QPushButton { font-size: 19px; }
+        QPushButton#minus { border-right: 0; }
+        QPushButton#plus { border-left: 0; }
+        QPushButton:hover, QPushButton:focus { background: #e4ebf1; }
+        QPushButton:pressed { background: #d3dee8; }
+        QPushButton:disabled { background: #f1f3f5; color: #97a2ac; }
+    """)
+
+
+def capacity_label(widget, shortage):
+    color = "#992e25" if shortage else "#36495a"
+    _set(widget, f"QLabel {{ color: {color}; }}")
 
 
 def radio_button(widget):
-    _set(widget, "QRadioButton { spacing: 5px; color: #30343b; }")
+    _set(widget, "QRadioButton { spacing: 6px; }")
 
 
 def student_list(widget):
     _set(widget, """
-        QListWidget { border: 1px solid #c8cdd5; border-radius: 4px; background: white; }
-        QListWidget::item { border-bottom: 1px solid #e4e7eb; }
-        QListWidget::item:selected { background: #eaf3fc; color: #20242a; }
+        QTableWidget { border: 1px solid #c5ced6; background: white;
+                       selection-background-color: #e3ecf4; selection-color: #122c43; }
+        QTableWidget::item { border-bottom: 1px solid #e3e7eb; padding: 0 10px; }
+        QHeaderView::section { border: 0; border-bottom: 1px solid #c5ced6; background: #e9edf1;
+                               color: #374959; font-size: 13px; font-weight: bold; padding: 8px 10px; }
     """)
 
 
-def list_row(widget):
-    _set(widget, "QWidget { background: transparent; }")
-
-
-def student_name_label(widget):
-    _set(widget, "QLabel { color: #252a31; padding: 5px; }")
+def row_actions(widget):
+    _set(widget, """
+        QPushButton { color: #254f74; background: transparent; border: 0; padding: 6px; font-size: 13px; }
+        QPushButton#delete { color: #596672; }
+        QPushButton:hover, QPushButton:focus { background: #e6ecf2; text-decoration: underline; }
+        QPushButton#delete:hover, QPushButton#delete:focus { color: #922b24; background: #faf0ef; }
+    """)
 
 
 def edit_dialog(widget):
-    _set(widget, "QDialog { background: #f7f8fa; }")
+    _set(widget, _BASE + """
+        QProgressBar { background: white; border: 1px solid #b5c0ca; text-align: center; }
+        QProgressBar::chunk { background: #b7cbdc; }
+    """)
 
 
 def section_label(widget):
-    _set(widget, "QLabel { color: #30343b; font-weight: bold; padding-top: 4px; }")
+    _set(widget, "QLabel { color: #2f4152; font-weight: bold; padding-top: 4px; }")
 
 
 def dialog_name_input(widget):
@@ -132,7 +138,7 @@ def dialog_name_input(widget):
 
 
 def scroll_area(widget):
-    _set(widget, "QScrollArea { border: 1px solid #c8cdd5; background: white; }")
+    _set(widget, "QScrollArea { border: 1px solid #c5ced6; background: white; }")
 
 
 def scroll_content(widget):
@@ -140,17 +146,17 @@ def scroll_content(widget):
 
 
 def friend_checkbox(widget):
-    _set(widget, "QCheckBox { spacing: 6px; padding: 3px; color: #30343b; }")
+    _set(widget, "QCheckBox { spacing: 8px; padding: 2px; }")
 
 
 def scroll_bar(widget):
     _set(widget, """
-        QScrollBar:vertical { width: 6px; background: #eef1f4; margin: 0; }
-        QScrollBar::handle:vertical { min-height: 18px; background: #aeb8c4; border-radius: 3px; }
+        QScrollBar:vertical { width: 9px; background: #eef1f4; margin: 0; }
+        QScrollBar::handle:vertical { min-height: 18px; background: #aeb8c4; border-radius: 1px; }
         QScrollBar::handle:vertical:hover { background: #8d99a6; }
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-        QScrollBar:horizontal { height: 6px; background: #eef1f4; margin: 0; }
-        QScrollBar::handle:horizontal { min-width: 18px; background: #aeb8c4; border-radius: 3px; }
+        QScrollBar:horizontal { height: 9px; background: #eef1f4; margin: 0; }
+        QScrollBar::handle:horizontal { min-width: 18px; background: #aeb8c4; border-radius: 1px; }
         QScrollBar::handle:horizontal:hover { background: #8d99a6; }
         QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
     """)
@@ -170,117 +176,50 @@ def smooth_scroll(widget, duration=110):
 
 def preferences_combo(widget):
     _set(widget, """
-        QComboBox { border: 1px solid #b8bec8; border-radius: 4px; padding: 5px; background: white; }
-        QComboBox:focus { border: 1px solid #4b8dcc; }
-        QComboBox::drop-down { border: 0; width: 22px; }
+        QComboBox { border: 1px solid #b5c0ca; border-radius: 2px; padding: 6px; background: white; }
+        QComboBox:focus { border-color: #315776; }
     """)
 
 
 def preferences_list(widget):
-    student_list(widget)
+    _set(widget, """
+        QListWidget { border: 1px solid #c5ced6; background: white; }
+        QListWidget::item { border-bottom: 1px solid #e3e7eb; }
+        QListWidget::item:selected { background: #e3ecf4; }
+    """)
 
 
 def preference_row(widget):
-    list_row(widget)
+    _set(widget, "QWidget { background: transparent; }")
 
 
 def preference_label(widget):
-    _set(widget, "QLabel { color: #30343b; padding: 4px; }")
-
-
-from PyQt5.QtWidgets import QStyle
+    _set(widget, "QLabel { color: #243648; padding: 2px; }")
 
 
 def delete_button(widget):
-    widget.setText("")
-
-    icon = widget.style().standardIcon(QStyle.SP_TrashIcon)
-    widget.setIcon(icon)
-
-    _set(
-        widget,
-        """
-        QPushButton {
-            background-color: #fee2e2;
-            border: 1px solid #f87171;
-            border-radius: 6px;
-
-            /* Фиксированный компактный размер 30x30 пикселей */
-            min-width: 28px;
-            max-width: 28px;
-            min-height: 28px;
-            max-height: 28px;
-            padding: 2px;
-        }
-
-        /* Эффект при наведении курсора: зажигается нежно-красный фон и рамка */
-        QPushButton:hover {
-            background-color: #f7abab;
-            border: 1px solid #f87171;
-        }
-
-        /* Эффект при клике мышкой */
-        QPushButton:pressed {
-            background-color: #fca5a5;
-            border: 1px solid #ef4444;
-        }
-    """,
-    )
+    _set(widget, """
+        QPushButton { background: transparent; color: #555f6b; font-size: 13px; border: 0; padding: 4px; }
+        QPushButton:hover, QPushButton:focus { color: #922b24; text-decoration: underline; }
+    """)
 
 
 def input_dialog(widget):
-    _set(widget, "QInputDialog { background: #f7f8fa; }")
-
-
-def message_box(widget):
-    _set(widget, "QMessageBox { background: #f7f8fa; } QMessageBox QLabel { color: #30343b; }")
-
+    edit_dialog(widget)
 
 
 def classroom_window(widget):
-    _set(widget, "QWidget { background-color: #f1f5f9; }")
-
-
-def classroom_scroll(widget):
-    _set(widget, """
-           QScrollArea { border: none; background: transparent; }
-           QScrollBar:vertical {
-               border: none;
-               background: #e2e8f0;
-               width: 8px;
-               border-radius: 4px;
-           }
-           QScrollBar::handle:vertical {
-               background: #cbd5e1;
-               border-radius: 4px;
-           }
-           QScrollBar::handle:vertical:hover {
-               background: #94a3b8;
-           }
-       """)
-
-
-def classroom_window(widget):
-    _set(widget, "QWidget { background-color: #f1f5f9; }")
-
-
-def classroom_scroll(widget):
-    _set(widget, """
-        QScrollArea { border: none; background: transparent; }
-        QScrollBar:vertical {
-            border: none;
-            background: #e2e8f0;
-            width: 8px;
-            border-radius: 4px;
-        }
-        QScrollBar::handle:vertical {
-            background: #cbd5e1;
-            border-radius: 4px;
-        }
-        QScrollBar::handle:vertical:hover {
-            background: #94a3b8;
-        }
+    _set(widget, _BASE + """
+        QTabWidget::pane { border: 1px solid #c5ced6; background: #f4f6f8; }
+        QTabBar::tab { background: #e7ebef; color: #495967; padding: 7px 14px;
+                       border-top: 2px solid transparent; margin-right: 2px; }
+        QTabBar::tab:selected { background: white; color: #1e3e5a; border-top-color: #254f74; }
+        QTabBar::tab:hover:!selected { background: #dde4ea; }
     """)
+
+
+def classroom_scroll(widget):
+    _set(widget, "QScrollArea { border: none; background: transparent; }")
     widget.setWidgetResizable(True)
 
 
@@ -289,70 +228,28 @@ def classroom_content(widget):
 
 
 def back_button(widget):
-    _set(widget, """
-        QPushButton {
-            background-color: #ffffff;
-            color: #475569;
-            border: 1px solid #cbd5e1;
-            border-radius: 6px;
-            padding: 3px 10px;
-            font-size: 11px;
-            font-weight: 600;
-            min-width: 60px;
-            min-height: 22px;
-        }
-        QPushButton:hover {
-            background-color: #f8fafc;
-            color: #0f172a;
-            border-color: #94a3b8;
-        }
-        QPushButton:pressed {
-            background-color: #e2e8f0;
-        }
-    """)
+    action_button(widget)
 
 
 def desk(widget):
     _set(widget, """
-        QFrame {
-            background-color: #ffffff;
-            border: 1px solid #e2e8f0;
-            border-radius: 8px;
-            padding: 2px;
-        }
+        QFrame { background: white; border: 1px solid #bfcbd5; }
+        QFrame[conflict="true"] { border: 2px solid #a03b2e; background: #fdf2ef; }
     """)
 
 
 def desk_title(widget):
     _set(widget, """
-        QLabel {
-            color: #64748b;
-            font-size: 10px;
-            font-weight: 700;
-            letter-spacing: 0.3px;
-            padding-bottom: 1px;
-        }
+        QLabel { border: none; background: transparent; color: #516375; font-size: 12px; }
     """)
 
 
 def student_slot(widget):
     _set(widget, """
         QLabel {
-            border: 1.5px dashed #cbd5e1;
-            border-radius: 5px;
-            padding: 3px 4px;
-            margin: 1px;
-            background-color: #f8fafc;
-            color: #1e293b;
-            font-size: 13px;
-            font-weight: 500;
-            min-width: 90px;
-            qproperty-wordWrap: true;
-            qproperty-alignment: 'AlignCenter';
+            border: none; border-top: 1px solid #dfe4e9;
+            padding: 3px 4px; background: transparent; color: #1c3043;
+            min-width: 90px; qproperty-wordWrap: true;
         }
-        QLabel:hover {
-            background-color: #eff6ff;
-            border: 1.5px solid #3b82f6;
-            color: #1d4ed8;
-        }
+        QLabel:hover { background: #e6edf3; }
     """)

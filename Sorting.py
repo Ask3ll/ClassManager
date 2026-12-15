@@ -124,7 +124,7 @@ class Sorter:
             return 2
         return 3
 
-    def init_seating(self):
+    def init_seating(self, cancelled=None):
         classroom = self._empty_classroom()
         if not self.students:
             return classroom
@@ -133,6 +133,8 @@ class Sorter:
         free_seats = list(self._seats)
 
         for student in students:
+            if cancelled and cancelled():
+                return None
             best_seat = free_seats[0]
             best_score = -math.inf
             for seat in free_seats:
@@ -145,9 +147,6 @@ class Sorter:
             free_seats.remove(best_seat)
 
         return classroom
-
-    def _initial_seating(self):
-        return self.init_seating()
 
     def _total_score(self, classroom):
         total = 0
@@ -204,13 +203,17 @@ class Sorter:
         for slot, score in updates:
             slot[0] = score
 
-    def _improve_seating(self, classroom, score, budget, remember):
+    def _improve_seating(self, classroom, score, budget, remember, cancelled):
         while budget > 0:
             best_delta = 0
             best_swap = None
             for first, second in combinations(self._seats, 2):
                 if budget == 0:
                     break
+                if cancelled and cancelled():
+                    return score
+                if self._slot(classroom, first)[1] == self._slot(classroom, second)[1] == "-":
+                    continue
                 budget -= 1
                 delta, updates = self._evaluate_swap(classroom, first, second)
                 if delta > best_delta:
@@ -258,6 +261,7 @@ class Sorter:
         stall_limit=2000,
         top_n=3,
         progress_callback=None,
+        cancelled=None,
     ):
         self._validate_sort_options(
             max_depth, initial_temp, cooling_rate, min_temp, stall_limit
@@ -265,7 +269,9 @@ class Sorter:
         if not isinstance(top_n, int) or top_n <= 0:
             raise ValueError("top_n must be a positive integer")
 
-        seating = self._initial_seating()
+        seating = self.init_seating(cancelled)
+        if seating is None:
+            return []
         current_score = self._total_score(seating)
         archive = {}
 
@@ -305,6 +311,8 @@ class Sorter:
         progress_step = max(1, expected_steps // 90)
 
         for step in range(max_depth):
+            if cancelled and cancelled():
+                return []
             if temperature <= min_temp or stall >= stall_limit:
                 break
 
@@ -344,8 +352,11 @@ class Sorter:
                 progress_callback(90, best_score)
             _, best_seating = max(archive.values(), key=lambda item: item[0])
             best_score = self._improve_seating(
-                self._copy_classroom(best_seating), best_score, max_depth - steps, remember
+                self._copy_classroom(best_seating), best_score, max_depth - steps, remember, cancelled
             )
+
+        if cancelled and cancelled():
+            return []
 
         variants = [item[1] for item in sorted(
             archive.values(), key=lambda item: item[0], reverse=True
