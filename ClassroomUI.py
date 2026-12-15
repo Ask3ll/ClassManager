@@ -1,8 +1,14 @@
+from html import escape
+
+from PyQt5.QtPrintSupport import QPrintDialog, QPrinter
 from PyQt5.QtWidgets import (
     QApplication,
+    QDialog,
     QFrame,
     QGridLayout,
+    QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QTabWidget,
@@ -10,7 +16,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 from PyQt5.QtCore import Qt, QMimeData
-from PyQt5.QtGui import QDrag
+from PyQt5.QtGui import QDrag, QTextDocument
 
 from utils import *
 from styles import (
@@ -68,12 +74,40 @@ class Classroom(QWidget):
         back.setFixedSize(70, 24)
         back_button(back)
         back.clicked.connect(self.back)
-        layout.addWidget(back)
+        print_button = QPushButton("Печать…")
+        back_button(print_button)
+        print_button.clicked.connect(self.print_current_seating)
+        toolbar = QHBoxLayout()
+        toolbar.addWidget(back)
+        toolbar.addStretch()
+        toolbar.addWidget(print_button)
+        layout.addLayout(toolbar)
         layout.addWidget(self.tabs)
 
         for index, classroom in enumerate(variants):
             tab = SeatingTab(self, classroom, self.rows, self.lines)
             self.tabs.addTab(tab, f"Вариант {index + 1}")
+
+    def print_current_seating(self):
+        tab = self.tabs.currentWidget()
+        if tab is None:
+            return
+
+        title = self.tabs.tabText(self.tabs.currentIndex())
+        printer = QPrinter(QPrinter.HighResolution)
+        printer.setDocName(f"Рассадка учеников — {title}")
+        dialog = QPrintDialog(printer, self)
+        dialog.setWindowTitle("Печать рассадки")
+        if dialog.exec_() != QDialog.Accepted:
+            return
+
+        if printer.isValid():
+            document = tab.print_document(title)
+            document.print_(printer)
+            if printer.printerState() != QPrinter.Error:
+                return
+
+        QMessageBox.warning(self, "Печать рассадки", "Не удалось напечатать рассадку.")
 
     def tab_for_edit(self, source_tab):
         if source_tab.is_custom:
@@ -114,6 +148,36 @@ class SeatingTab(QWidget):
         self.is_custom = is_custom
         self.desks = []
         self.init_ui()
+
+    def print_document(self, title):
+        header = "".join(
+            f'<th width="{100 / self.rows:.3f}%">Ряд {row + 1}</th>'
+            for row in range(self.rows)
+        )
+        table_rows = []
+        for line in range(self.lines):
+            cells = []
+            for row in range(self.rows):
+                names = [
+                    "—" if student == "-" else escape(str(student))
+                    for _, student in self.classroom[row][line]
+                ]
+                cells.append(
+                    f'<td align="center"><b>Парта {line + 1}</b><br>'
+                    f'{names[0]}<br>{names[1]}</td>'
+                )
+            table_rows.append("<tr>" + "".join(cells) + "</tr>")
+
+        document = QTextDocument()
+        document.setHtml(
+            '<h1 align="center">Рассадка учеников</h1>'
+            f'<p align="center">{escape(title)}</p>'
+            '<p align="center"><b>Доска</b></p>'
+            '<table width="100%" border="1" cellspacing="0" cellpadding="6">'
+            f'<thead><tr>{header}</tr></thead><tbody>{"".join(table_rows)}</tbody>'
+            '</table>'
+        )
+        return document
 
     def init_ui(self):
         scroll = QScrollArea()
