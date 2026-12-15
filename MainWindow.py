@@ -1,23 +1,10 @@
+import json
 import os
 import random
 import winsound
-from PyQt5.QtCore import QThread, QTimer, Qt, QObject, pyqtSignal
-from PyQt5.QtWidgets import (
-    QButtonGroup,
-    QDialog,
-    QDialogButtonBox,
-    QGridLayout,
-    QGroupBox,
-    QHBoxLayout,
-    QLabel,
-    QMainWindow,
-    QMessageBox,
-    QProgressBar,
-    QRadioButton,
-    QVBoxLayout,
-    QWidget,
-)
 from pathlib import Path
+from PyQt5.QtCore import QThread, QTimer, Qt, QObject, pyqtSignal
+from PyQt5.QtWidgets import QButtonGroup,QDialog, QDialogButtonBox,QGridLayout,QGroupBox,QHBoxLayout,QLabel,QMainWindow, QMessageBox,QProgressBar,QRadioButton,QVBoxLayout,QWidget
 
 from ClassroomUI import *
 from EditDialog import *
@@ -28,6 +15,7 @@ from styles import (
     delete_button as style_delete_button,
 )
 from Sorting import Sorter
+from utils import DEMO_CLASS_JSONL
 
 
 class SortingWorker(QObject):
@@ -274,6 +262,7 @@ class MainWindow(QMainWindow):
 
         self.students = []
         self.new_stud_id = 0
+        self.save_dir = Path(os.environ["APPDATA"]) / "ClassManager"
         self.check_save()
 
         self.rows = 3
@@ -304,46 +293,48 @@ class MainWindow(QMainWindow):
         self.text_counter.setText(f"{n} учеников")
 
     def save(self, mute=False):
+        if mute and not self.save_loaded:
+            return
 
-        save_dir = Path(os.path.expandvars(r"%appdata%\ClassManager"))
+        try:
+            records = "\n".join(student.convert_to_str() for student in self.students)
+            self.save_dir.mkdir(parents=True, exist_ok=True)
+            (self.save_dir / "classman_save.jsonl").write_text(records, encoding="utf-8")
+            (self.save_dir / "classman_settings.ini").write_text(str(self.new_stud_id), encoding="utf-8")
+        except OSError as error:
+            QMessageBox.warning(self, "Ошибка сохранения", str(error))
+            return
 
-        save_dir.mkdir(parents=True, exist_ok=True)
-
-        studs_file_path = save_dir / "classman_save.jsonl"
-        studs_file_path.touch(exist_ok=True)
-        studs_file_path.write_text("\n".join(map(lambda student: student.convert_to_str(), self.students)), "utf-8")
-
-        data_file_path = save_dir / "classman_settings.ini"
-        data_file_path.touch(exist_ok=True)
-        data_file_path.write_text(str(self.new_stud_id), "utf-8")
+        self.save_loaded = True
         if not mute:
             winsound.MessageBeep(winsound.MB_OK)
 
     def check_save(self):
+        self.save_loaded = False
+        try:
+            self.save_dir.mkdir(parents=True, exist_ok=True)
+            students_file = self.save_dir / "classman_save.jsonl"
+            if not students_file.exists():
+                try:
+                    with students_file.open("x", encoding="utf-8", newline="\n") as demo_file:
+                        demo_file.write(DEMO_CLASS_JSONL)
+                except FileExistsError:
+                    pass
+            settings_file = self.save_dir / "classman_settings.ini"
+            next_id = int(settings_file.read_text(encoding="utf-8")) if settings_file.is_file() else 0
+            students = [
+                Student(self, **json.loads(line))
+                for line in students_file.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            self.new_stud_id = max(next_id, max((student.id for student in students), default=-1) + 1)
+        except (OSError, ValueError, TypeError) as error:
+            QMessageBox.warning(self, "Ошибка загрузки сохранения", str(error))
+            return
 
-        save_dir = Path(os.path.expandvars(r"%appdata%\ClassManager"))
-        save_dir.mkdir(parents=True, exist_ok=True)
-        settings_file = None
-        for file in save_dir.glob("classman_settings.ini"):
-            settings_file = file
-            self.new_stud_id = int(file.read_text(encoding="utf-8"))
-
-        for file in save_dir.glob("classman_save.jsonl"):
-            for line in file.read_text(encoding="utf-8").split("\n"):
-                if line.strip():
-                    try:
-                        data = json.loads(line)
-
-                        self.students.append(Student(self, **data))
-                    except Exception:
-                        self.new_stud_id = 0
-                        self.students.clear()
-                        file.unlink(missing_ok=True)
-                        if settings_file:
-                            settings_file.unlink(missing_ok=True)
-                        return
-            self.update_student_list()
-            break
+        self.students = students
+        self.save_loaded = True
+        self.update_student_list()
 
     def _sort(self):
         if self.sort_thread is not None and self.sort_thread.isRunning():
