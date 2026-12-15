@@ -280,9 +280,6 @@ def classroom_scroll(widget):
         QScrollBar::handle:vertical:hover {
             background: #94a3b8;
         }
-        QScrollBar:horizontal {
-            height: 0px; /* Отключаем горизонтальный скроллбар */
-        }
     """)
     widget.setWidgetResizable(True)
 

@@ -83,9 +83,9 @@ class Student:
                 else:
                     score -= 25 // (line + 1)
             elif isinstance(prefer, SeatInMiddlePrefer):
-                if lines // 2 - 1 <= line < lines - 2:
+                if (lines - 1) // 2 <= line <= lines // 2:
                     score += 20
-                elif line in (0, 5):
+                elif line in (0, lines - 1):
                     score -= 20
             elif isinstance(prefer, DoNotSeatWithPrefer):
                 avoided_ids.add(prefer.other_student_id)

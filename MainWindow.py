@@ -2,9 +2,10 @@ import json
 import os
 import random
 import winsound
+from configparser import ConfigParser, Error as ConfigError
 from pathlib import Path
 from PyQt5.QtCore import QThread, QTimer, Qt, QObject, pyqtSignal
-from PyQt5.QtWidgets import QButtonGroup,QDialog, QDialogButtonBox,QGridLayout,QGroupBox,QHBoxLayout,QLabel,QMainWindow, QMessageBox,QProgressBar,QRadioButton,QVBoxLayout,QWidget
+from PyQt5.QtWidgets import QButtonGroup,QDialog, QDialogButtonBox,QGridLayout,QGroupBox,QHBoxLayout,QLabel,QMainWindow, QMessageBox,QProgressBar,QRadioButton,QScrollArea,QSpinBox,QVBoxLayout,QWidget
 
 from ClassroomUI import *
 from EditDialog import *
@@ -78,9 +79,12 @@ class SortingAnimationDialog(QDialog):
                 cell.setAlignment(Qt.AlignCenter)
                 cell.setMinimumSize(70, 42)
                 cell.setStyleSheet(self._cell_style(False))
-                preview_layout.addWidget(cell, row, line)
+                preview_layout.addWidget(cell, line, row)
                 self.cells.append(cell)
-        layout.addWidget(preview)
+        preview_scroll = QScrollArea()
+        preview_scroll.setWidgetResizable(True)
+        preview_scroll.setWidget(preview)
+        layout.addWidget(preview_scroll)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._animate)
@@ -255,6 +259,26 @@ class MainWindow(QMainWindow):
         smooth_scroll(self.student_list, duration=180)
         self.layout.addWidget(self.student_list)
 
+        classroom_layout = QHBoxLayout()
+        self.rows_input = QSpinBox()
+        self.lines_input = QSpinBox()
+        self.capacity_label = QLabel()
+        for label_text, field, initial in (
+            ("Рядов", self.rows_input, 3),
+            ("Парт в ряду", self.lines_input, 6),
+        ):
+            field.setRange(1, 12)
+            field.setValue(initial)
+            label = QLabel(label_text)
+            label.setBuddy(field)
+            classroom_layout.addWidget(label)
+            classroom_layout.addWidget(field)
+            field.valueChanged.connect(self._update_capacity)
+        classroom_layout.addStretch()
+        classroom_layout.addWidget(self.capacity_label)
+        self.layout.addLayout(classroom_layout)
+        self._update_capacity()
+
         self.start_button = QPushButton("Рассадить учеников", self)
         self.start_button.clicked.connect(self._sort)
         action_button(self.start_button)
@@ -265,12 +289,21 @@ class MainWindow(QMainWindow):
         self.save_dir = Path(os.environ["APPDATA"]) / "ClassManager"
         self.check_save()
 
-        self.rows = 3
-        self.lines = 6
         self.sort_thread = None
         self.sort_worker = None
         self.sorting_dialog = None
         self.classroom_window = None
+
+    @property
+    def rows(self):
+        return self.rows_input.value()
+
+    @property
+    def lines(self):
+        return self.lines_input.value()
+
+    def _update_capacity(self):
+        self.capacity_label.setText(f"Мест: {self.rows * self.lines * 2}")
 
     def updateCounter(self):
         n = len(self.students)
@@ -300,7 +333,14 @@ class MainWindow(QMainWindow):
             records = "\n".join(student.convert_to_str() for student in self.students)
             self.save_dir.mkdir(parents=True, exist_ok=True)
             (self.save_dir / "classman_save.jsonl").write_text(records, encoding="utf-8")
-            (self.save_dir / "classman_settings.ini").write_text(str(self.new_stud_id), encoding="utf-8")
+            settings = ConfigParser()
+            settings["Classroom"] = {
+                "next_id": str(self.new_stud_id),
+                "rows": str(self.rows),
+                "lines": str(self.lines),
+            }
+            with (self.save_dir / "classman_settings.ini").open("w", encoding="utf-8") as file:
+                settings.write(file)
         except OSError as error:
             QMessageBox.warning(self, "Ошибка сохранения", str(error))
             return
@@ -321,18 +361,31 @@ class MainWindow(QMainWindow):
                 except FileExistsError:
                     pass
             settings_file = self.save_dir / "classman_settings.ini"
-            next_id = int(settings_file.read_text(encoding="utf-8")) if settings_file.is_file() else 0
+            next_id = 0
+            rows, lines = self.rows, self.lines
+            if settings_file.is_file():
+                contents = settings_file.read_text(encoding="utf-8").strip()
+                if contents.startswith("["):
+                    settings = ConfigParser()
+                    settings.read_string(contents)
+                    next_id = settings.getint("Classroom", "next_id", fallback=0)
+                    rows = settings.getint("Classroom", "rows", fallback=rows)
+                    lines = settings.getint("Classroom", "lines", fallback=lines)
+                else:
+                    next_id = int(contents)
             students = [
                 Student(self, **json.loads(line))
                 for line in students_file.read_text(encoding="utf-8").splitlines()
                 if line.strip()
             ]
             self.new_stud_id = max(next_id, max((student.id for student in students), default=-1) + 1)
-        except (OSError, ValueError, TypeError) as error:
+        except (OSError, ValueError, TypeError, ConfigError) as error:
             QMessageBox.warning(self, "Ошибка загрузки сохранения", str(error))
             return
 
         self.students = students
+        self.rows_input.setValue(rows)
+        self.lines_input.setValue(lines)
         self.save_loaded = True
         self.update_student_list()
 
@@ -392,6 +445,8 @@ class MainWindow(QMainWindow):
         self.start_button.setEnabled(enabled)
         self.add_button.setEnabled(enabled)
         self.save_button.setEnabled(enabled)
+        self.rows_input.setEnabled(enabled)
+        self.lines_input.setEnabled(enabled)
 
     def add_student(self):
         if self.qle.text() != "" and self.qle.text().lower() not in list(

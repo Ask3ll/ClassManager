@@ -16,7 +16,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 from PyQt5.QtCore import Qt, QMimeData
-from PyQt5.QtGui import QDrag, QTextDocument
+from PyQt5.QtGui import QDrag, QPageLayout, QTextDocument
 
 from utils import *
 from styles import (
@@ -95,6 +95,8 @@ class Classroom(QWidget):
 
         title = self.tabs.tabText(self.tabs.currentIndex())
         printer = QPrinter(QPrinter.HighResolution)
+        if self.rows > 4:
+            printer.setPageOrientation(QPageLayout.Landscape)
         printer.setDocName(f"Рассадка учеников — {title}")
         dialog = QPrintDialog(printer, self)
         dialog.setWindowTitle("Печать рассадки")
