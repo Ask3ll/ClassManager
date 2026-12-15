@@ -17,6 +17,19 @@
 
 ## Screenshots
 
-![Students](https://i.imgur.com/3rX1T7i.png)
+### Student list
 
-![Classroom](https://i.imgur.com/WWpWym1.png)
+![Standard view with friend and preference counts for each student](docs/screenshots/students.png)
+
+### Seating plan
+
+![One of three seating plans for 28 students, with PDF export and print controls](docs/screenshots/classroom.png)
+
+<details>
+<summary>Interface settings and strict table view</summary>
+
+![Settings for switching between the standard and strict layouts](docs/screenshots/settings.png)
+
+![Strict layout with separate columns for friends and preferences](docs/screenshots/students-strict.png)
+
+</details>
