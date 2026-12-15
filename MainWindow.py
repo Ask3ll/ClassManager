@@ -1,6 +1,22 @@
 import os
+import random
 import winsound
-from PyQt5.QtWidgets import QMainWindow, QRadioButton, QButtonGroup
+from PyQt5.QtCore import QThread, QTimer, Qt, QObject, pyqtSignal
+from PyQt5.QtWidgets import (
+    QButtonGroup,
+    QDialog,
+    QDialogButtonBox,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QProgressBar,
+    QRadioButton,
+    QVBoxLayout,
+    QWidget,
+)
 from pathlib import Path
 
 from ClassroomUI import *
@@ -11,10 +27,181 @@ from styles import (
     name_input, radio_button, scroll_bar, smooth_scroll, student_list, student_name_label,
     delete_button as style_delete_button,
 )
+from Sorting import Sorter
 
 
-# TODO
-# 1. Отображение у кого есть prefers а у кого есть
+class SortingWorker(QObject):
+    progress = pyqtSignal(int, float)
+    finished = pyqtSignal(object)
+    failed = pyqtSignal(str)
+
+    def __init__(self, sorter):
+        super().__init__()
+        self.sorter = sorter
+
+    def run(self):
+        try:
+            variants = self.sorter.sort_variants(
+                top_n=3,
+                progress_callback=lambda percent, score: self.progress.emit(
+                    percent, score
+                ),
+            )
+        except Exception as error:
+            self.failed.emit(str(error))
+        else:
+            self.finished.emit(variants)
+
+
+class SortingAnimationDialog(QDialog):
+    def __init__(self, students, rows, lines, parent=None):
+        super().__init__(parent)
+        self.students = list(students)
+        self.rows = rows
+        self.lines = lines
+        self.cells = []
+        self.animation_step = 0
+
+        self.setWindowTitle("Сортируем рассадку")
+        self.setModal(True)
+        self.setFixedSize(560, 390)
+
+        layout = QVBoxLayout(self)
+        self.title = QLabel("Перемешиваем места и ищем идеальную комбинацию")
+        self.title.setAlignment(Qt.AlignCenter)
+        self.title.setStyleSheet("font-size: 16px; font-weight: bold;")
+        layout.addWidget(self.title)
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        layout.addWidget(self.progress_bar)
+
+        self.score_label = QLabel("Оценка пока считается...")
+        self.score_label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(self.score_label)
+
+        preview = QWidget()
+        preview_layout = QGridLayout(preview)
+        preview_layout.setSpacing(6)
+        for row in range(rows):
+            for line in range(lines):
+                cell = QLabel("·\n·")
+                cell.setAlignment(Qt.AlignCenter)
+                cell.setMinimumSize(70, 42)
+                cell.setStyleSheet(self._cell_style(False))
+                preview_layout.addWidget(cell, row, line)
+                self.cells.append(cell)
+        layout.addWidget(preview)
+
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._animate)
+        self.timer.start(120)
+
+    @staticmethod
+    def _cell_style(active):
+        if active:
+            return (
+                "background: #ffe082; border: 2px solid #ff9800; "
+                "border-radius: 8px; padding: 4px;"
+            )
+        return (
+            "background: #eef3ff; border: 1px solid #9db5e8; "
+            "border-radius: 8px; padding: 4px;"
+        )
+
+    def _animate(self):
+        if not self.cells:
+            return
+
+        names = [str(student) for student in self.students]
+        if not names:
+            names = ["·"]
+        random.shuffle(names)
+
+        active_index = self.animation_step % len(self.cells)
+        for index, cell in enumerate(self.cells):
+            first = names[(index * 2) % len(names)]
+            second = names[(index * 2 + 1) % len(names)]
+            cell.setText(f"{first}\n{second}")
+            cell.setStyleSheet(self._cell_style(index == active_index))
+        self.animation_step += 1
+
+    def update_progress(self, percent, score):
+        self.progress_bar.setValue(percent)
+        self.score_label.setText(f"Лучшая оценка: {score:.1f}")
+
+    def closeEvent(self, event):
+        self.timer.stop()
+        super().closeEvent(event)
+
+
+class TopSeatingsDialog(QDialog):
+    def __init__(self, variants, rows, lines, parent=None):
+        super().__init__(parent)
+        self.variants = variants
+        self.rows = rows
+        self.lines = lines
+        self.buttons = []
+
+        self.setWindowTitle("Выберите рассадку")
+        self.setMinimumSize(980, 520)
+
+        layout = QVBoxLayout(self)
+        heading = QLabel("Топ лучших вариантов — выберите тот, который нравится больше")
+        heading.setAlignment(Qt.AlignCenter)
+        heading.setStyleSheet("font-size: 16px; font-weight: bold;")
+        layout.addWidget(heading)
+
+        cards = QHBoxLayout()
+        group = QButtonGroup(self)
+        group.setExclusive(True)
+
+        for index, classroom in enumerate(variants):
+            card = QGroupBox(f"Вариант {index + 1}")
+            card_layout = QVBoxLayout(card)
+
+            radio = QRadioButton("Выбрать этот вариант")
+            radio.setChecked(index == 0)
+            group.addButton(radio, index)
+            self.buttons.append(radio)
+            card_layout.addWidget(radio)
+
+            preview = QGridLayout()
+            preview.setSpacing(4)
+            for row in range(rows):
+                for line in range(lines):
+                    desk = classroom[row][line]
+                    first = str(desk[0][1]) if desk[0][1] != "-" else "·"
+                    second = str(desk[1][1]) if desk[1][1] != "-" else "·"
+                    cell = QLabel(f"{first}\n{second}")
+                    cell.setAlignment(Qt.AlignCenter)
+                    cell.setMinimumSize(80, 46)
+                    cell.setStyleSheet(
+                        "background: #eef3ff; border: 1px solid #9db5e8; "
+                        "border-radius: 6px; padding: 3px;"
+                    )
+                    preview.addWidget(cell, row, line)
+            card_layout.addLayout(preview)
+            cards.addWidget(card)
+
+        layout.addLayout(cards)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.Ok | QDialogButtonBox.Cancel, parent=self
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    @property
+    def selected_variant(self):
+        for index, button in enumerate(self.buttons):
+            if button.isChecked():
+                return self.variants[index]
+        return self.variants[0]
+
+
 
 
 class MainWindow(QMainWindow):
@@ -31,7 +218,6 @@ class MainWindow(QMainWindow):
 
         self.layout = QVBoxLayout(self.central_widget)
 
-        # горизонтальный layout для поля ввода и кнопки
         self.input_layout = QHBoxLayout()
         self.qle = QLineEdit(self)
         name_input(self.qle)
@@ -46,18 +232,14 @@ class MainWindow(QMainWindow):
         action_button(self.save_button)
         self.input_layout.addWidget(self.save_button)
 
-        # students counter
         self.counter_layout = QHBoxLayout()
-        # noinspection PyUnresolvedReferences
         self.counter_layout.setAlignment(Qt.AlignLeft)
         self.text_counter = QLabel(self)
         counter_label(self.text_counter)
         self.text_counter.setText("Пустой класс")
         self.counter_layout.addWidget(self.text_counter)
 
-        # радиокнопки для выбора пола
         self.sex_layout = QHBoxLayout()
-        # noinspection PyUnresolvedReferences
         self.sex_layout.setAlignment(Qt.AlignRight)
         self.male_radio = QRadioButton("Мальчик", self)
         self.male_radio.setChecked(True)
@@ -78,8 +260,6 @@ class MainWindow(QMainWindow):
         self.mix_layout.addLayout(self.sex_layout)
         self.layout.addLayout(self.mix_layout)
 
-        # self.layout.addLayout(self.sex_layout)
-        # self.layout.addLayout(self.counter_layout)
 
         self.student_list = QListWidget(self)
         student_list(self.student_list)
@@ -96,9 +276,12 @@ class MainWindow(QMainWindow):
         self.new_stud_id = 0
         self.check_save()
 
-        # rows и lines, можно изменять
         self.rows = 3
         self.lines = 6
+        self.sort_thread = None
+        self.sort_worker = None
+        self.sorting_dialog = None
+        self.classroom_window = None
 
     def updateCounter(self):
         n = len(self.students)
@@ -140,7 +323,6 @@ class MainWindow(QMainWindow):
 
         save_dir = Path(os.path.expandvars(r"%appdata%\ClassManager"))
         save_dir.mkdir(parents=True, exist_ok=True)
-        # classman_save_*.jsonl
         settings_file = None
         for file in save_dir.glob("classman_settings.ini"):
             settings_file = file
@@ -149,7 +331,6 @@ class MainWindow(QMainWindow):
         for file in save_dir.glob("classman_save.jsonl"):
             for line in file.read_text(encoding="utf-8").split("\n"):
                 if line.strip():
-                    # noinspection PyBroadException
                     try:
                         data = json.loads(line)
 
@@ -165,38 +346,61 @@ class MainWindow(QMainWindow):
             break
 
     def _sort(self):
-        classroom = []
-        seats = []
+        if self.sort_thread is not None and self.sort_thread.isRunning():
+            return
 
-        for row in range(self.rows):
-            classroom.append([])
+        try:
+            sorter = Sorter(self.rows, self.lines, self.students)
+        except ValueError as error:
+            QMessageBox.warning(self, "Ошибка сортировки", str(error))
+            return
 
-            for line in range(self.lines):
-                classroom[row].append([[0, "-"], [0, "-"]])
+        self._set_sort_controls_enabled(False)
+        self.sorting_dialog = SortingAnimationDialog(
+            self.students, self.rows, self.lines, self
+        )
+        self.sorting_dialog.show()
 
-                seats.append((row, line, 0))
-                seats.append((row, line, 1))
+        self.sort_thread = QThread(self)
+        self.sort_worker = SortingWorker(sorter)
+        self.sort_worker.moveToThread(self.sort_thread)
 
-        lstudents = self.students.copy()
+        self.sort_thread.started.connect(self.sort_worker.run)
+        self.sort_worker.progress.connect(self.sorting_dialog.update_progress)
+        self.sort_worker.finished.connect(self._sorting_finished)
+        self.sort_worker.failed.connect(self._sorting_failed)
+        self.sort_worker.finished.connect(self.sort_thread.quit)
+        self.sort_worker.failed.connect(self.sort_thread.quit)
+        self.sort_thread.finished.connect(self.sort_worker.deleteLater)
+        self.sort_thread.finished.connect(self._sorting_thread_finished)
+        self.sort_thread.finished.connect(self.sort_thread.deleteLater)
+        self.sort_thread.start()
 
-        # random.shuffle(seats)
-        seated = 0
-        while seated != len(self.students):
+    def _sorting_finished(self, variants):
+        if self.sorting_dialog is not None:
+            self.sorting_dialog.close()
 
-            for column, row, seat in seats:
-                highest = [0, "-"]
-                for student in lstudents:
-                    score = student.seat(classroom, row, column, seat)
-                    if score >= highest[0]:
-                        highest = [score, student]
-                        continue
-                classroom[column][row][seat] = highest
-                if highest[1] != "-":
-                    lstudents.remove(highest[1])
-                    seated += 1
-        swindow = Classroom(classroom, self, self.rows, self.lines)
+        self._set_sort_controls_enabled(True)
+        self.classroom_window = Classroom(
+            variants, self, self.rows, self.lines
+        )
         self.hide()
-        swindow.show()
+        self.classroom_window.show()
+
+    def _sorting_failed(self, message):
+        if self.sorting_dialog is not None:
+            self.sorting_dialog.close()
+        self._set_sort_controls_enabled(True)
+        QMessageBox.critical(self, "Ошибка сортировки", message)
+
+    def _sorting_thread_finished(self):
+        self.sort_thread = None
+        self.sort_worker = None
+
+    def _set_sort_controls_enabled(self, enabled):
+        self.start_button.setEnabled(enabled)
+        self.add_button.setEnabled(enabled)
+        self.save_button.setEnabled(enabled)
 
     def add_student(self):
         if self.qle.text() != "" and self.qle.text().lower() not in list(
@@ -206,9 +410,10 @@ class MainWindow(QMainWindow):
             student = Student(self, self.qle.text(), sex)
             self.students.append(student)
             self.update_student_list()
-            self.qle.clear()  # Очищаем поле ввода после добавления
+            self.qle.clear()
         else:
             winsound.MessageBeep(winsound.MB_ICONASTERISK)
+
 
     @property
     def students_sorted(self):
@@ -218,6 +423,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, a0, QCloseEvent=None):
         self.save(mute=True)
+        a0.accept()
 
     def update_student_list(self):
         self.updateCounter()
@@ -225,7 +431,6 @@ class MainWindow(QMainWindow):
             self.new_stud_id = 0
 
         scroll_bar = self.student_list.verticalScrollBar()
-        # noinspection PyUnresolvedReferences
         scroll_position = scroll_bar.value()
 
         self.student_list.clear()
@@ -233,38 +438,30 @@ class MainWindow(QMainWindow):
         for student in self.students_sorted:
             item = QListWidgetItem()
             self.student_list.addItem(item)
-            # Создаем виджет для отображения имени и кнопок
             widget = QWidget()
             list_row(widget)
             layout = QHBoxLayout(widget)
 
-            # Метка с именем ученика
             name_label = QLabel(f"{student.name} ({student.sex})")
             student_name_label(name_label)
             layout.addWidget(name_label)
 
-            # Кнопка "Редактировать"
             edit_button = QPushButton("Редактировать")
             edit_button.clicked.connect(lambda _, s=student: self.edit_student(s))
             action_button(edit_button)
             layout.addWidget(edit_button)
 
-            # Кнопка "Удалить"
             delete_button = QPushButton("Удалить")
             delete_button.clicked.connect(lambda _, s=student: self.delete_student(s))
             style_delete_button(delete_button)
             layout.addWidget(delete_button)
 
-            # Устанавливаем виджет для элемента списка
             self.student_list.setItemWidget(item, widget)
 
-            # Устанавливаем высоту элемента списка
             item.setSizeHint(widget.sizeHint())
-        # noinspection PyUnresolvedReferences
         scroll_bar.setValue(scroll_position)
 
     def edit_student(self, student):
-        # Открываем окно редактирования ученика
         dialog = EditStudentDialog(student, self.students, self)
         if dialog.exec_() == QDialog.Accepted:
             self.update_student_list()
